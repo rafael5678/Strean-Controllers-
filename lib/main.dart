@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'bio_data_controller.dart';
 import 'dart:ui';
 import 'dart:async';
+import 'dart:math' as math;
 
 void main() {
   runApp(const AegisSentinelApp());
@@ -46,14 +47,7 @@ class _SOCDashboardState extends State<SOCDashboard> {
     _controller.threatStream.listen((threat) {
       setState(() {
         _threatHistory.insert(0, threat);
-        if (_threatHistory.length > 10) _threatHistory.removeLast();
-      });
-    });
-
-    _controller.accessLogStream.listen((log) {
-      setState(() {
-        _logs.insert(0, log);
-        if (_logs.length > 20) _logs.removeLast();
+        if (_threatHistory.length > 20) _threatHistory.removeLast();
       });
     });
   }
@@ -74,8 +68,11 @@ class _SOCDashboardState extends State<SOCDashboard> {
           encryptionStrength: 1.0,
           systemIntegrity: 1.0,
           cpuLoad: 0.1,
+          bandwidthUsage: 0.05,
+          threatLevel: 0.0,
           activeThreats: 0,
           isRedAlert: false,
+          isCountermeasuresActive: false,
         );
 
         if (status.isRebooting) {
@@ -90,8 +87,6 @@ class _SOCDashboardState extends State<SOCDashboard> {
             children: [
               if (status.isRedAlert) const RedAlertOverlay(),
               const Positioned.fill(child: SecurityGrid()),
-              
-              // Efecto de escaneo láser (decorativo)
               const LaserScanner(),
 
               SafeArea(
@@ -108,14 +103,23 @@ class _SOCDashboardState extends State<SOCDashboard> {
                           children: [
                             Expanded(flex: 3, child: _buildThreatPanel(themeColor)),
                             const SizedBox(width: 20),
-                            Expanded(flex: 2, child: _buildLogPanel(themeColor)),
+                            Expanded(
+                              flex: 2, 
+                              child: Column(
+                                children: [
+                                  _buildDataPulse(themeColor),
+                                  const SizedBox(height: 20),
+                                  Expanded(child: _buildLogPanel(themeColor)),
+                                ],
+                              )
+                            ),
                           ],
                         ),
                       ),
                       const SizedBox(height: 25),
                       _buildIntegrityBar(status, themeColor),
                       const SizedBox(height: 25),
-                      _buildControlCenter(themeColor),
+                      _buildControlCenter(themeColor, status.isCountermeasuresActive),
                     ],
                   ),
                 ),
@@ -124,6 +128,36 @@ class _SOCDashboardState extends State<SOCDashboard> {
           ),
         );
       },
+    );
+  }
+
+  Widget _buildDataPulse(Color color) {
+    return Container(
+      height: 100,
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.05),
+        border: Border.all(color: color.withOpacity(0.2)),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: WaveformVisualizer(color: color),
+    );
+  }
+
+  Widget _buildControlCenter(Color color, bool isActive) {
+    return Row(
+      children: [
+        _buildControlButton(
+          isActive ? "PROCESANDO..." : "DESPLEGAR CONTRAMEDIDAS", 
+          isActive ? Icons.sync : Icons.shield, 
+          isActive ? Colors.orangeAccent : color, 
+          isActive ? () {} : _controller.deployCountermeasures
+        ),
+        const SizedBox(width: 10),
+        _buildControlButton("ROTAR LLAVES", Icons.vpn_key, color, _controller.rotateEncryptionKeys),
+        const SizedBox(width: 10),
+        _buildControlButton("PURGAR LOGS", Icons.delete_sweep, color, _controller.purgeLogs),
+      ],
     );
   }
 
@@ -198,9 +232,9 @@ class _SOCDashboardState extends State<SOCDashboard> {
       children: [
         _buildStatCard("FIREWALL", "${(status.firewallEfficiency * 100).toInt()}%", color),
         const SizedBox(width: 10),
-        _buildStatCard("CPU LOAD", "${(status.cpuLoad * 100).toInt()}%", status.cpuLoad > 0.8 ? Colors.red : color),
+        _buildStatCard("BANDWIDTH", "${(status.bandwidthUsage * 100).toInt()}%", status.bandwidthUsage > 0.7 ? Colors.orange : color),
         const SizedBox(width: 10),
-        _buildStatCard("ACTIVE THREATS", status.activeThreats.toString(), status.activeThreats > 0 ? Colors.orange : color),
+        _buildStatCard("THREAT LEVEL", "${status.threatLevel.toInt()}", status.threatLevel > 70 ? Colors.red : color),
       ],
     );
   }
@@ -280,42 +314,46 @@ class _SOCDashboardState extends State<SOCDashboard> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text("SYSTEM ACCESS LOGS", style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold)),
+        Text("SYSTEM ACCESS LOGS", style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 2)),
         const SizedBox(height: 10),
         Expanded(
           child: Container(
             width: double.infinity,
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
-              color: const Color(0xFF0D0D0D),
-              border: Border.all(color: color.withOpacity(0.2)),
+              color: const Color(0xFF050505),
+              border: Border.all(color: color.withOpacity(0.1)),
             ),
-            child: ListView.builder(
-              itemCount: _logs.length,
-              itemBuilder: (context, index) {
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 4.0),
-                  child: Text(
-                    "> ${_logs[index]}",
-                    style: TextStyle(color: color.withOpacity(0.7), fontSize: 9, fontFamily: 'Courier'),
-                  ),
+            child: StreamBuilder<String>(
+              stream: _controller.accessLogStream,
+              builder: (context, snapshot) {
+                if (snapshot.hasData) {
+                  _logs.insert(0, snapshot.data!);
+                  if (_logs.length > 30) _logs.removeLast();
+                }
+                return ListView.builder(
+                  itemCount: _logs.length,
+                  itemBuilder: (context, index) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 6.0),
+                      child: Text(
+                        _logs[index],
+                        style: TextStyle(
+                          color: _logs[index].contains("!!!") ? Colors.redAccent : color.withOpacity(0.7),
+                          fontSize: 9,
+                          fontFamily: 'Courier',
+                          shadows: [
+                            Shadow(color: color.withOpacity(0.3), blurRadius: 2),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 );
               },
             ),
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _buildControlCenter(Color color) {
-    return Row(
-      children: [
-        _buildControlButton("DESPLEGAR CONTRAMEDIDAS", Icons.shield, color, _controller.deployCountermeasures),
-        const SizedBox(width: 10),
-        _buildControlButton("ROTAR LLAVES", Icons.vpn_key, color, _controller.rotateEncryptionKeys),
-        const SizedBox(width: 10),
-        _buildControlButton("PURGAR LOGS", Icons.delete_sweep, color, _controller.purgeLogs),
       ],
     );
   }
@@ -479,32 +517,102 @@ class RebootScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.sync_problem, color: Colors.red, size: 80),
-            const SizedBox(height: 20),
-            const Text(
-              "CRITICAL SYSTEM FAILURE",
-              style: TextStyle(color: Colors.red, fontSize: 24, fontWeight: FontWeight.bold, letterSpacing: 4),
+      body: Stack(
+        children: [
+          const SecurityGrid(),
+          Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.sync_problem, color: Colors.red, size: 80),
+                const SizedBox(height: 20),
+                const Text(
+                  "CRITICAL SYSTEM FAILURE",
+                  style: TextStyle(color: Colors.red, fontSize: 24, fontWeight: FontWeight.bold, letterSpacing: 4),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  "REBOOTING AEGIS CORE...",
+                  style: TextStyle(color: Colors.white, fontFamily: 'Courier'),
+                ),
+                const SizedBox(height: 30),
+                SizedBox(
+                  width: 200,
+                  child: LinearProgressIndicator(
+                    color: Colors.red,
+                    backgroundColor: Colors.red.withOpacity(0.1),
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 10),
-            const Text(
-              "REBOOTING AEGIS CORE...",
-              style: TextStyle(color: Colors.white, fontFamily: 'Courier'),
-            ),
-            const SizedBox(height: 30),
-            SizedBox(
-              width: 200,
-              child: LinearProgressIndicator(
-                color: Colors.red,
-                backgroundColor: Colors.red.withOpacity(0.1),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
+}
+
+class WaveformVisualizer extends StatefulWidget {
+  final Color color;
+  const WaveformVisualizer({super.key, required this.color});
+
+  @override
+  State<WaveformVisualizer> createState() => _WaveformVisualizerState();
+}
+
+class _WaveformVisualizerState extends State<WaveformVisualizer> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: const Duration(seconds: 1))..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return CustomPaint(
+          painter: WaveformPainter(color: widget.color, animationValue: _controller.value),
+        );
+      },
+    );
+  }
+}
+
+class WaveformPainter extends CustomPainter {
+  final Color color;
+  final double animationValue;
+
+  WaveformPainter({required this.color, required this.animationValue});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color.withOpacity(0.5)
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke;
+
+    final path = Path();
+    final midY = size.height / 2;
+    
+    for (double x = 0; x < size.width; x++) {
+      final y = midY + math.sin((x / size.width * 2 * math.pi) + (animationValue * 2 * math.pi)) * (size.height / 3);
+      if (x == 0) path.moveTo(x, y);
+      else path.lineTo(x, y);
+    }
+    
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => true;
 }
